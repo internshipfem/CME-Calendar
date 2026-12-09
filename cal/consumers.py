@@ -4,8 +4,40 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.db import database_sync_to_async
 from .models import Event, Calendar
 from dateutil import parser
-from datetime import datetime
+from datetime import datetime, timedelta
 import pytz
+
+
+def _normalize_utc(dt):
+    if dt.tzinfo is None:
+        return pytz.utc.localize(dt)
+    return dt.astimezone(pytz.utc)
+
+
+def _parse_occurrence_utc(occ_date_str, event):
+    occ_date = parser.isoparse(occ_date_str)
+    event_start_utc = _normalize_utc(event.start_date)
+    if occ_date.tzinfo is None:
+        if event.all_day:
+            occ_date = datetime.combine(occ_date.date(), event_start_utc.time())
+        return pytz.utc.localize(occ_date)
+    return occ_date.astimezone(pytz.utc)
+
+
+def _parse_exdates_utc(raw_exdates):
+    if not raw_exdates:
+        return []
+    parsed = []
+    for item in raw_exdates.split(','):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            parsed.append(_normalize_utc(parser.isoparse(item)))
+        except (ValueError, TypeError):
+            continue
+    return parsed
+
 
 class CalendarConsumer(AsyncWebsocketConsumer):
     async def connect(self):
@@ -27,11 +59,6 @@ class CalendarConsumer(AsyncWebsocketConsumer):
                 group_name = f"calendar_{calendar_id}"
                 await self.channel_layer.group_add(group_name, self.channel_name)
                 self.joined_groups.add(group_name)
-
-        # Also join fallback default group
-        self.default_group = 'calendar_updates'
-        await self.channel_layer.group_add(self.default_group, self.channel_name)
-        self.joined_groups.add(self.default_group)
 
         await self.accept()
 
@@ -80,9 +107,9 @@ class CalendarConsumer(AsyncWebsocketConsumer):
                 )
         elif action == 'delete':
             result = await self.delete_event(data)
-            if result:
-                cal_id = data.get('calendar_id') or result.get('calendar_id')
-                target_group = f"calendar_{cal_id}" if cal_id else self.default_group
+            if result and result.get('calendar_id'):
+                cal_id = result['calendar_id']
+                target_group = f"calendar_{cal_id}"
                 if result['action'] == 'delete':
                     await self.channel_layer.group_send(
                         target_group,
@@ -98,15 +125,19 @@ class CalendarConsumer(AsyncWebsocketConsumer):
                         {
                             'type': 'calendar_update',
                             'action': 'update',
-                            'event': result['event_dict']
+                            'event': result['event_dict'],
+                            'delete_mode': result.get('delete_mode'),
                         }
                     )
 
     async def calendar_update(self, event):
-        await self.send(text_data=json.dumps({
+        payload = {
             'action': event['action'],
             'event': event['event']
-        }))
+        }
+        if event.get('delete_mode'):
+            payload['delete_mode'] = event['delete_mode']
+        await self.send(text_data=json.dumps(payload))
 
     @database_sync_to_async
     def check_calendar_access(self, calendar_id):
@@ -148,8 +179,8 @@ class CalendarConsumer(AsyncWebsocketConsumer):
             if calendar.user != user:
                 return None
 
-        start = parser.isoparse(data['start'])
-        end = parser.isoparse(data['end']) if data.get('end') else start
+        start = _normalize_utc(parser.isoparse(data['start']))
+        end = _normalize_utc(parser.isoparse(data['end'])) if data.get('end') else start
 
         event = Event.objects.create(
             calendar=calendar,
@@ -185,8 +216,8 @@ class CalendarConsumer(AsyncWebsocketConsumer):
             event.title = data.get('title', event.title)
             event.description = data.get('description', event.description)
             event.location = data.get('location', event.location)
-            event.start_date = parser.isoparse(data['start'])
-            event.end_date = parser.isoparse(data['end']) if data.get('end') else event.start_date
+            event.start_date = _normalize_utc(parser.isoparse(data['start']))
+            event.end_date = _normalize_utc(parser.isoparse(data['end'])) if data.get('end') else event.start_date
 
             if 'color' in data:
                 event.color = data['color']
@@ -194,6 +225,9 @@ class CalendarConsumer(AsyncWebsocketConsumer):
                 event.all_day = data['all_day']
             if 'recurring_rule' in data:
                 event.recurring_rule = data['recurring_rule']
+                if not event.recurring_rule:
+                    event.exception_dates = None
+                    event.recurrence_until = None
 
             # If calendar reassignment attempted, check target permissions
             new_calendar_id = data.get('calendar_id')
@@ -221,6 +255,11 @@ class CalendarConsumer(AsyncWebsocketConsumer):
             if not calendar:
                 return None
 
+            # Reject if client supplied a mismatched calendar_id
+            req_calendar_id = data.get('calendar_id')
+            if req_calendar_id and str(req_calendar_id) != str(calendar.uuid):
+                return None
+
             # Permission check:
             if calendar.is_internal:
                 if not (user.is_staff or calendar.user == user):
@@ -237,22 +276,57 @@ class CalendarConsumer(AsyncWebsocketConsumer):
                 return {'action': 'delete', 'event_id': event_id, 'calendar_id': cal_id}
 
             occ_date_str = data.get('occurrence_date')
-            if occ_date_str:
-                occ_date = parser.isoparse(occ_date_str)
-                if delete_mode == 'this':
-                    exdates = []
-                    if event.exception_dates:
-                        exdates = event.exception_dates.split(',')
-                    date_iso = occ_date.isoformat()
-                    if date_iso not in exdates:
-                        exdates.append(date_iso)
-                    event.exception_dates = ','.join(exdates)
-                    event.save()
-                    return {'action': 'update', 'event_dict': event.to_dict(), 'calendar_id': cal_id}
-                elif delete_mode == 'following':
-                    event.recurrence_until = occ_date
-                    event.save()
-                    return {'action': 'update', 'event_dict': event.to_dict(), 'calendar_id': cal_id}
+            if not occ_date_str:
+                return None
+
+            try:
+                occ_date_utc = _parse_occurrence_utc(occ_date_str, event)
+            except (ValueError, TypeError):
+                return None
+
+            event_start_utc = _normalize_utc(event.start_date)
+
+            if delete_mode == 'this':
+                exdates_dt = _parse_exdates_utc(event.exception_dates)
+                if occ_date_utc not in exdates_dt:
+                    exdates_dt.append(occ_date_utc)
+                event.exception_dates = ','.join(dt.isoformat() for dt in exdates_dt)
+                event.save()
+                return {
+                    'action': 'update',
+                    'event_dict': event.to_dict(),
+                    'calendar_id': cal_id,
+                    'delete_mode': 'this',
+                }
+            elif delete_mode == 'following':
+                # Deleting from the first occurrence (or earlier) removes the entire series
+                if occ_date_utc <= event_start_utc:
+                    event_id = event.id
+                    event.delete()
+                    return {'action': 'delete', 'event_id': event_id, 'calendar_id': cal_id}
+
+                # RFC 5545 UNTIL is inclusive; subtract 1 second so occ_date_utc itself is excluded
+                new_until = occ_date_utc - timedelta(seconds=1)
+                if event.recurrence_until:
+                    existing_until = _normalize_utc(event.recurrence_until)
+                    if new_until < existing_until:
+                        event.recurrence_until = new_until
+                else:
+                    event.recurrence_until = new_until
+
+                # Prune any exception_dates >= occ_date_utc to prevent orphaned future exceptions
+                exdates_dt = [
+                    dt for dt in _parse_exdates_utc(event.exception_dates)
+                    if dt < occ_date_utc
+                ]
+                event.exception_dates = ','.join(dt.isoformat() for dt in exdates_dt) if exdates_dt else None
+                event.save()
+                return {
+                    'action': 'update',
+                    'event_dict': event.to_dict(),
+                    'calendar_id': cal_id,
+                    'delete_mode': 'following',
+                }
 
             return None
         except Event.DoesNotExist:

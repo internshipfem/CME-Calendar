@@ -653,8 +653,11 @@
         if (info && info.event) {
             document.getElementById('eventId').value = info.event.id;
             document.getElementById('eventStartStr').value = info.event.startStr;
-            document.getElementById('deleteBtn').style.display = 'block';
+            document.getElementById('deleteBtn').style.display = canEditCalendar ? 'block' : 'none';
             document.getElementById('deleteConfirmWrap').style.display = 'none';
+            document.getElementById('recurringDeleteWrap').style.display = 'none';
+            const defaultDelMode = document.querySelector('input[name="delMode"][value="this"]');
+            if (defaultDelMode) defaultDelMode.checked = true;
             document.getElementById('eventTitle').value = info.event.title;
             document.getElementById('eventDescription').value = info.event.extendedProps.description || '';
             document.getElementById('eventLocation').value = info.event.extendedProps.location || '';
@@ -668,8 +671,10 @@
             endDate = info.event.end || info.event.start;
         } else if (info) {
             document.getElementById('eventId').value = '';
+            document.getElementById('eventStartStr').value = '';
             document.getElementById('deleteBtn').style.display = 'none';
             document.getElementById('deleteConfirmWrap').style.display = 'none';
+            document.getElementById('recurringDeleteWrap').style.display = 'none';
             document.getElementById('eventTitle').value = '';
             document.getElementById('eventDescription').value = '';
             document.getElementById('eventLocation').value = '';
@@ -701,6 +706,9 @@
     function closeModal() {
         eventModal.classList.remove('show');
         eventForm.reset();
+        document.getElementById('deleteBtn').style.display = 'none';
+        document.getElementById('deleteConfirmWrap').style.display = 'none';
+        document.getElementById('recurringDeleteWrap').style.display = 'none';
         const formInputs = eventForm.querySelectorAll('input:not(#eventId):not(#eventStartStr):not(#eventColor), select, textarea');
         formInputs.forEach(el => el.disabled = false);
         const submitBtn = document.querySelector('#eventForm button[type="submit"]');
@@ -736,23 +744,33 @@
             if (evt.rrule) {
                 let rruleObj = {
                     freq: evt.rrule,
-                    dtstart: evt.start
+                    dtstart: evt.allDay && evt.start ? evt.start.slice(0, 10) : evt.start
                 };
                 if (evt.recurrenceUntil) {
-                    rruleObj.until = evt.recurrenceUntil;
+                    rruleObj.until = evt.allDay ? evt.recurrenceUntil.slice(0, 10) : evt.recurrenceUntil;
                 }
                 eventObj.rrule = rruleObj;
                 
                 if (evt.exdates) {
-                    eventObj.exdate = evt.exdates.split(',');
+                    const rawExdates = evt.exdates.split(',').filter(Boolean);
+                    eventObj.exdate = evt.allDay
+                        ? rawExdates.map(d => d.trim().slice(0, 10))
+                        : rawExdates;
                 }
                 
                 let startDt = new Date(evt.start);
                 let endDt = new Date(evt.end || evt.start);
                 let diff = endDt - startDt;
-                let hours = Math.floor(diff / (1000 * 60 * 60));
-                let mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-                eventObj.duration = `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+                if (evt.allDay) {
+                    if (diff > 0) {
+                        const days = Math.max(1, Math.round(diff / (1000 * 60 * 60 * 24)));
+                        eventObj.duration = { days: days };
+                    }
+                } else if (diff > 0) {
+                    let hours = Math.floor(diff / (1000 * 60 * 60));
+                    let mins = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+                    eventObj.duration = `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+                }
             } else {
                 eventObj.start = evt.start;
                 eventObj.end = evt.end;
@@ -762,7 +780,10 @@
 
         const calendarEl = document.getElementById('calendar');
         const miniCalendarEl = document.getElementById('mini-calendar');
-        const initialEvents = JSON.parse('{{ initial_events_json|escapejs }}').map(buildEventObject);
+        const eventsById = new Map();
+        JSON.parse('{{ initial_events_json|escapejs }}').forEach(evt => {
+            eventsById.set(String(evt.id), buildEventObject(evt));
+        });
         
         // Setup WebSocket with calendar_id query param
         const protocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
@@ -791,7 +812,9 @@
             editable: canEditCalendar,
             selectable: canEditCalendar,
             dayMaxEvents: true,
-            events: initialEvents,
+            events: function(fetchInfo, successCallback) {
+                successCallback(Array.from(eventsById.values()));
+            },
             eventContent: function(arg) {
                 let rawTitle = arg.event.title || '';
                 let titleText = escapeHtml(rawTitle);
@@ -1008,6 +1031,7 @@
         const deleteBtn = document.getElementById('deleteBtn');
         if (deleteBtn) {
             deleteBtn.addEventListener('click', function() {
+                if (!canEditCalendar) return;
                 deleteBtn.style.display = 'none';
                 const isRecurring = document.getElementById('eventRecurring').value !== '';
                 if (isRecurring) {
@@ -1019,6 +1043,7 @@
         }
         
         function sendDeleteReq(mode) {
+            if (!canEditCalendar) return;
             const id = document.getElementById('eventId').value;
             const occurrenceDate = document.getElementById('eventStartStr').value;
             
@@ -1039,6 +1064,7 @@
         const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
         if (confirmDeleteBtn) {
             confirmDeleteBtn.addEventListener('click', function() {
+                if (!canEditCalendar) return;
                 sendDeleteReq('all');
             });
         }
@@ -1046,6 +1072,7 @@
         const confirmRecurringDeleteBtn = document.getElementById('confirmRecurringDeleteBtn');
         if (confirmRecurringDeleteBtn) {
             confirmRecurringDeleteBtn.addEventListener('click', function() {
+                if (!canEditCalendar) return;
                 const mode = document.querySelector('input[name="delMode"]:checked').value;
                 sendDeleteReq(mode);
             });
@@ -1069,30 +1096,34 @@
             const data = JSON.parse(e.data);
             const evt = data.event;
             
-            if (evt.calendar_id && String(evt.calendar_id) !== String(currentCalendarId)) {
+            if (!evt || (evt.calendar_id && String(evt.calendar_id) !== String(currentCalendarId))) {
                 return;
             }
 
             isUpdatingFromServer = true;
+            const evtKey = String(evt.id);
 
             if (data.action === 'create') {
-                if (!calendar.getEventById(evt.id)) {
-                    calendar.addEvent(buildEventObject(evt));
-                    if (typeof showToast === 'function') showToast("Event created successfully");
-                }
+                const isNew = !eventsById.has(evtKey);
+                eventsById.set(evtKey, buildEventObject(evt));
+                calendar.refetchEvents();
+                if (isNew && typeof showToast === 'function') showToast("Event created successfully");
             } else if (data.action === 'update') {
-                const existingEvent = calendar.getEventById(evt.id);
-                if (existingEvent) {
-                    existingEvent.remove(); // Removing and re-adding is safer for rrule changes
-                    calendar.addEvent(buildEventObject(evt));
-                    if (typeof showToast === 'function') showToast("Event updated successfully");
+                eventsById.set(evtKey, buildEventObject(evt));
+                calendar.refetchEvents();
+                if (typeof showToast === 'function') {
+                    if (data.delete_mode === 'this') {
+                        showToast("Event occurrence deleted successfully");
+                    } else if (data.delete_mode === 'following') {
+                        showToast("This and following occurrences deleted successfully");
+                    } else {
+                        showToast("Event updated successfully");
+                    }
                 }
             } else if (data.action === 'delete') {
-                const existingEvent = calendar.getEventById(evt.id);
-                if (existingEvent) {
-                    existingEvent.remove();
-                    if (typeof showToast === 'function') showToast("Event deleted successfully");
-                }
+                const existed = eventsById.delete(evtKey);
+                calendar.refetchEvents();
+                if (existed && typeof showToast === 'function') showToast("Event deleted successfully");
             }
             isUpdatingFromServer = false;
         };

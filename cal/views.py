@@ -243,6 +243,7 @@ def preview_calendar(request, calendar_uuid):
         'initial_events_json': json.dumps(events_list),
         'selected_calendar': calendar,
         'is_preview_mode': True,
+        'can_edit': False,
         'subscribed_calendars': request.user.subscribed_calendars.all()
     }
     return render(request, 'cal/calendar.html', context)
