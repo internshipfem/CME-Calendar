@@ -1,0 +1,52 @@
+{% load static %}
+<link rel="stylesheet" href="{% static 'cal/chatbot.css' %}">
+<div id="cme-chatbot-root"
+     data-url-message="{% url 'chatbot_message' %}"
+     data-url-confirm="{% url 'chatbot_confirm' %}"
+     data-url-health="{% url 'chatbot_health' %}"
+     data-url-reset="{% url 'chatbot_reset' %}">
+
+    <button id="cme-cb-launcher"
+            type="button"
+            class="cme-cb-launcher"
+            aria-label="Open CME Calendar AI Assistant"
+            aria-expanded="false"
+            aria-controls="cme-cb-panel">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+        <span>AI Assistant</span>
+    </button>
+
+    <section id="cme-cb-panel"
+             class="cme-cb-panel cme-cb-hidden"
+             role="dialog"
+             aria-label="CME Calendar AI Assistant">
+        <header class="cme-cb-header">
+            <div class="cme-cb-title-wrap">
+                <h2 class="cme-cb-title">CME Calendar Assistant</h2>
+                <div class="cme-cb-status-row" aria-live="polite">
+                    <span id="cme-cb-status-dot" class="cme-cb-status-dot"></span>
+                    <span id="cme-cb-status-text">Checking local AI...</span>
+                </div>
+            </div>
+            <div class="cme-cb-controls">
+                <button id="cme-cb-clear" type="button" class="cme-cb-icon-btn" title="Clear conversation" aria-label="Clear conversation">&#8635;</button>
+                <button id="cme-cb-minimize" type="button" class="cme-cb-icon-btn" title="Minimize assistant" aria-label="Minimize assistant">&mdash;</button>
+                <button id="cme-cb-close" type="button" class="cme-cb-icon-btn" title="Close assistant" aria-label="Close assistant">&times;</button>
+            </div>
+        </header>
+
+        <div id="cme-cb-messages" class="cme-cb-messages" role="log" aria-live="polite"></div>
+
+        <div class="cme-cb-input-wrap">
+            <textarea id="cme-cb-input"
+                      class="cme-cb-textarea"
+                      rows="1"
+                      placeholder="Ask to schedule, move, delete, or check events..."
+                      aria-label="Message CME Calendar AI Assistant"></textarea>
+            <button id="cme-cb-send" type="button" class="cme-cb-send-btn">Send</button>
+        </div>
+    </section>
+</div>
+<script src="{% static 'cal/chatbot.js' %}"></script>

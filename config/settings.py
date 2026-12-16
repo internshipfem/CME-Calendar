@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/3.2/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -92,10 +93,12 @@ else:
     # Running in a normal Python environment
     DATA_DIR = BASE_DIR
 
+_custom_db = os.environ.get('CME_DB_PATH')
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': DATA_DIR / 'db.sqlite3',
+        'NAME': Path(_custom_db) if _custom_db else (DATA_DIR / 'db.sqlite3'),
     }
 }
 
@@ -140,3 +143,18 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 LOGIN_REDIRECT_URL = '/'
 LOGOUT_REDIRECT_URL = '/login/'
 LOGIN_URL = '/login/'
+
+# Local AI Chatbot (Ollama / Gemma 2 2B) configuration
+CME_OLLAMA_URL = os.environ.get('CME_OLLAMA_URL', 'http://127.0.0.1:11434/api/chat')
+CME_OLLAMA_BASE_URL = os.environ.get('CME_OLLAMA_BASE_URL', 'http://127.0.0.1:11434')
+CME_OLLAMA_MODEL = os.environ.get('CME_OLLAMA_MODEL', 'gemma2:2b')
+CME_CHATBOT_TIMEZONE = os.environ.get('CME_CHATBOT_TIMEZONE', 'Asia/Kolkata')
+CME_CHATBOT_WORKING_HOURS = {
+    'start': (9, 0),
+    'end': (18, 0),
+    'windows': {
+        'morning': ((9, 0), (12, 0)),
+        'afternoon': ((12, 0), (17, 0)),
+        'evening': ((17, 0), (21, 0)),
+    },
+}

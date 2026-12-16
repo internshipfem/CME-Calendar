@@ -279,6 +279,9 @@
     </script>
     {% endif %}
     {% block extra_scripts %}{% endblock %}
+    {% if user.is_authenticated %}
+        {% include 'cal/partials/chatbot_widget.html' %}
+    {% endif %}
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             const profileIconBtn = document.getElementById('profileIconBtn');
