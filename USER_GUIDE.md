@@ -58,7 +58,18 @@ The app fully supports `.ics` files, meaning you can integrate with Google Calen
 - **Export:** Select a calendar in your sidebar, then click the **Export** button in the top navigation bar. This will download an `.ics` file containing all your events.
 - **Import:** Select a calendar in your sidebar, then click the **Import** button. Choose an `.ics` file from your computer, and the events will be added to your selected calendar.
 
-## 7. Profile and Security
+## 7. Using the Local AI Calendar Assistant
+
+Click the **AI Assistant** button in the bottom-right corner to open the chatbot panel (the desktop calendar automatically resizes so all columns stay visible, and restores when minimized or closed):
+
+- **Natural-Language Scheduling:** Ask *"Schedule a project meeting tomorrow from 10 AM to 11 AM"* or *"Create an all-day examination event next Friday"*.
+- **Calendar-Backed Tasks:** Ask *"Create a task to submit safety checklist tomorrow at 5 PM"* (tasks are stored as `[Task]`-tagged calendar events; separate task checklists/priorities are not part of the calendar model).
+- **Recurring Events:** Supports daily, weekly, monthly, yearly, custom intervals (*"every two weeks on Tuesday and Thursday"*), occurrence counts, and end dates.
+- **Availability & Free-Slot Booking:** Ask *"Am I free tomorrow between 2 PM and 4 PM?"* or *"Schedule a 30-minute catch-up whenever I am free tomorrow afternoon"*.
+- **Rescheduling & Confirmed Deletion:** Ask *"Move tomorrow's project meeting to 3 PM"* (preserves duration) or *"Delete my meeting on Friday"*. All deletions require explicit **Confirm Delete** click approval.
+- **Offline Status:** The header indicates **Local Gemma 2 2B Ready** when Ollama is running, or **Deterministic Mode (AI Offline)** when offline (standard commands continue working offline).
+
+## 8. Profile and Security
 
 - **Secure URLs:** Your calendar views are securely protected. The app uses long, unguessable UUIDs in the web address so nobody can accidentally stumble upon your private calendar.
 - **Change Password:** Click your Profile icon and select **Reset Password** to change your login credentials.

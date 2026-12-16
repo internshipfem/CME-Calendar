@@ -1,9 +1,10 @@
 {% extends 'base.html' %}
+{% load static %}
 
 {% block extra_head %}
-<script src='https://cdn.jsdelivr.net/npm/rrule@2.8.1/dist/es5/rrule.min.js'></script>
-<script src='https://cdn.jsdelivr.net/npm/fullcalendar@6.1.11/index.global.min.js'></script>
-<script src='https://cdn.jsdelivr.net/npm/@fullcalendar/rrule@6.1.11/index.global.min.js'></script>
+<script src="{% static 'cal/vendor/rrule.min.js' %}"></script>
+<script src="{% static 'cal/vendor/fullcalendar.index.global.min.js' %}"></script>
+<script src="{% static 'cal/vendor/fullcalendar-rrule.index.global.min.js' %}"></script>
 <style>
     /* Clean light theme */
     .fc {
@@ -91,6 +92,13 @@
         padding: 1rem;
         display: flex;
         flex-direction: column;
+        transition: padding-right 0.2s ease;
+    }
+
+    @media (min-width: 901px) {
+        body.cme-chatbot-open .main-calendar {
+            padding-right: 432px;
+        }
     }
     
     .mini-calendar-wrapper {
@@ -519,6 +527,9 @@
     
     const currentCalendarId = "{{ selected_calendar.uuid }}";
     const canEditCalendar = {{ can_edit|yesno:"true,false" }};
+    window.CME_CURRENT_CALENDAR_UUID = currentCalendarId;
+    window.CME_CURRENT_CALENDAR_NAME = "{{ selected_calendar.name|escapejs }}";
+    window.CME_CAN_EDIT_CALENDAR = canEditCalendar;
     let calendar, miniCalendar, chatSocket;
     let isUpdatingFromServer = false;
 
@@ -664,7 +675,16 @@
             const eventColor = info.event.backgroundColor || '#039be5';
             document.getElementById('eventColor').value = eventColor;
             updateColorDots(eventColor);
-            document.getElementById('eventRecurring').value = info.event.extendedProps.rrule_str || '';
+            const recSelect = document.getElementById('eventRecurring');
+            const rruleVal = info.event.extendedProps.rrule_str || '';
+            if (rruleVal && !Array.from(recSelect.options).some(o => o.value === rruleVal)) {
+                const opt = document.createElement('option');
+                opt.value = rruleVal;
+                opt.textContent = 'Custom (' + rruleVal + ')';
+                opt.dataset.dynamicRrule = '1';
+                recSelect.appendChild(opt);
+            }
+            recSelect.value = rruleVal;
             
             allDay = info.event.allDay;
             startDate = info.event.start;
@@ -743,9 +763,27 @@
 
             if (evt.rrule) {
                 let rruleObj = {
-                    freq: evt.rrule,
                     dtstart: evt.allDay && evt.start ? evt.start.slice(0, 10) : evt.start
                 };
+                const rawRule = String(evt.rrule).trim();
+                if (rawRule.toUpperCase().startsWith('FREQ=')) {
+                    rawRule.split(';').forEach(pair => {
+                        const eqIdx = pair.indexOf('=');
+                        if (eqIdx === -1) return;
+                        const k = pair.slice(0, eqIdx).trim().toUpperCase();
+                        const v = pair.slice(eqIdx + 1).trim();
+                        if (k === 'FREQ') {
+                            rruleObj.freq = v.toLowerCase();
+                        } else if (k === 'INTERVAL') {
+                            const iv = parseInt(v, 10);
+                            if (!isNaN(iv) && iv >= 1) rruleObj.interval = iv;
+                        } else if (k === 'BYDAY') {
+                            rruleObj.byweekday = v.split(',').map(d => d.trim().toLowerCase()).filter(Boolean);
+                        }
+                    });
+                } else {
+                    rruleObj.freq = rawRule;
+                }
                 if (evt.recurrenceUntil) {
                     rruleObj.until = evt.allDay ? evt.recurrenceUntil.slice(0, 10) : evt.recurrenceUntil;
                 }
@@ -918,6 +956,13 @@
                 setTimeout(() => { if(calendar) calendar.updateSize(); }, 50);
             });
         }
+
+        window.addEventListener('cme-chatbot-layout', function() {
+            if (calendar) {
+                calendar.updateSize();
+                setTimeout(function() { if (calendar) calendar.updateSize(); }, 220);
+            }
+        });
 
         miniCalendar = new FullCalendar.Calendar(miniCalendarEl, {
             initialView: 'dayGridMonth',
